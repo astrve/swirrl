@@ -61,6 +61,9 @@ swirrl/
       stack.md
       schema.md
       decisions.md
+      openapi-skeleton.md
+    product/
+      wireframes.md
   web/
     frontend/                ← React + Vite
     backend/                 ← FastAPI
@@ -81,6 +84,17 @@ swirrl/
       tests/
 ```
 
+## Navigation produit
+
+```
+/                    → Dashboard (home, synthèse globale)
+/releases            → Release Studio
+/batches             → Batch Studio
+/relay               → Relay Studio (transfers + uploads + seeding)
+/observe             → Observe (logs, events, audit)
+/settings            → Settings
+```
+
 ## Décisions architecturales clés
 
 ### Modèle produit (voir schema.md pour le détail)
@@ -88,6 +102,8 @@ swirrl/
 - `WorkflowSession` → une exécution de pipeline sur une release (relance = nouvelle session)
 - `Step` / `Decision` / `Artifact` → liés à la `WorkflowSession`, pas à la `Release`
 - `Profile` → strictement personnel (`owner_id` obligatoire), snapshoté à chaque lancement
+- `BatchRun` → orchestration N releases ; `BatchItem` → (BatchRun → Release → WorkflowSession)
+- `SeedActivity` → cache worker des états seed (source live = clients torrent, jamais appelés depuis FastAPI)
 - `EventLog` / `WorkflowEvent` / `ExecutionLog` → append-only, jamais modifiés
 
 ### WorkflowExecutor
@@ -136,8 +152,8 @@ Les Prefect tasks et workers reçoivent des IDs et rechargent l'état depuis Pos
 - [x] Stack décidée et validée
 - [x] Réponses aux questions structurantes
 - [x] Schéma de données complet (`docs/architecture/schema.md`)
-- [ ] OpenAPI skeleton
-- [ ] Wireframes Release Studio / Observe / Settings/Profiles
+- [x] OpenAPI skeleton (`docs/architecture/openapi-skeleton.md`)
+- [x] Wireframes (`docs/product/wireframes.md`)
 - [ ] Phase 1 : setup web app (squelette frontend + backend)
 - [ ] Phase 2 : design system shell
 - [ ] Phase 3 : API mock + client (MSW)

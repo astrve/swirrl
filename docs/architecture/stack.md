@@ -9,7 +9,7 @@
 |---|---|---|
 | React 19 + Vite | SPA + bundler | Pas de SSR, pas de meta-framework |
 | TanStack Router | Routing typé | Search params typés, nested routes, intégration Query |
-| TanStack Query | Server state + cache | Polling SSE, optimistic updates, invalidation |
+| TanStack Query | Server state + cache | Polling fallback, optimistic updates, invalidation ; SSE alimente/invalide le cache |
 | TanStack Table | Tables headless | Tri, filtres, pagination, grouping |
 | Zustand | UI state local | Uniquement état pur UI (sidebar, sélections) — pas de server state |
 | React Hook Form | Formulaires | useFieldArray pour steps dynamiques, useFormContext |

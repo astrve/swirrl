@@ -1,7 +1,7 @@
 # Swirrl — OpenAPI Skeleton
 
 > Statut : **validated v1 — source contract before FastAPI implementation**
-> Source : `schema.md` v3, `stack.md`, `decisions.md`
+> Source : `schema.md` v4, `stack.md`, `decisions.md`
 > Ce document définit le contrat API public. Les types TS seront générés depuis l'OpenAPI FastAPI via `openapi-typescript`.
 
 ---
@@ -47,7 +47,7 @@ Codes HTTP utilisés :
 
 ### Pagination
 
-**Listes paginées** (releases, sessions) :
+**Listes paginées** (releases, sessions, batches, relay lists, users, profiles, destinations, integrations) :
 - Query params : `?page=1&page_size=50` (page_size max: 200)
 - Réponse enveloppée :
 ```json
@@ -1423,7 +1423,7 @@ data: {}
 ```
 
 
-## Points incertains résolus
+## Décisions d’implémentation à garder en tête
 
 1. **`Execution.command` dans les logs** : garantie au niveau worker, pas API — à documenter dans les instructions worker (hors scope OpenAPI).
 2. **Rate-limiting auth** : obligatoire sur `/auth/login` et `/setup/init`. Implémentation à choisir à l'étape backend (candidat : `slowapi`, alternative : Caddy).
@@ -1504,5 +1504,387 @@ data: {}
 | 63 | GET | `/api/v1/observe/audit` | Admin | Observe |
 | 64 | GET | `/api/v1/modules` | Required | Modules |
 | 65 | GET | `/api/v1/modules/{module_key}` | Required | Modules |
+| 66 | GET | `/api/v1/batches` | Required | Batch |
+| 67 | POST | `/api/v1/batches` | Required | Batch |
+| 68 | GET | `/api/v1/batches/{batch_id}` | Required | Batch |
+| 69 | PATCH | `/api/v1/batches/{batch_id}` | Required | Batch |
+| 70 | DELETE | `/api/v1/batches/{batch_id}` | Required | Batch |
+| 71 | POST | `/api/v1/batches/{batch_id}/start` | Required | Batch |
+| 72 | POST | `/api/v1/batches/{batch_id}/pause` | Required | Batch |
+| 73 | POST | `/api/v1/batches/{batch_id}/resume` | Required | Batch |
+| 74 | POST | `/api/v1/batches/{batch_id}/cancel` | Required | Batch |
+| 75 | GET | `/api/v1/batches/{batch_id}/items` | Required | Batch |
+| 76 | POST | `.../items/{item_id}/retry` | Required | Batch |
+| 77 | POST | `.../items/{item_id}/skip` | Required | Batch |
+| 78 | GET | `/api/v1/relay/overview` | Required | Relay |
+| 79 | GET | `/api/v1/relay/transfers` | Required | Relay |
+| 80 | GET | `/api/v1/relay/seeds` | Required | Relay |
+| 81 | GET | `/api/v1/relay/seeds/{seed_activity_id}` | Required | Relay |
+| 82 | POST | `/api/v1/relay/seeds/sync` | Required | Relay |
+| 83 | GET | `/api/v1/relay/sync-status/{sync_id}` | Required | Relay |
+| 84 | GET | `/api/v1/relay/errors` | Required | Relay |
+| 85 | GET | `/api/v1/dashboard` | Required | Dashboard |
 
-**Total : 65 endpoints** (+5 vs v1 : step retry/skip, test async destinations/integrations, catalogue modules)
+**Total : 85 endpoints**
+
+---
+
+### 16. Batch
+
+#### Schemas
+
+**BatchRunResponse** :
+```json
+{
+  "id": "uuid",
+  "created_by": "uuid",
+  "name": "string",
+  "description": "string | null",
+  "status": "pending | running | paused | cancelling | cancelled | completed | failed",
+  "profile_id": "uuid | null",
+  "on_item_failure": "stop | skip | continue",
+  "concurrency": "int",
+  "started_at": "datetime | null",
+  "ended_at": "datetime | null",
+  "created_at": "datetime",
+  "updated_at": "datetime"
+}
+```
+
+**BatchRunDetailResponse** (étend BatchRunResponse) :
+```json
+{
+  "...": "BatchRunResponse fields",
+  "items": ["BatchItemResponse"],
+  "items_total": "int",
+  "items_completed": "int",
+  "items_failed": "int",
+  "items_pending": "int"
+}
+```
+
+**BatchItemResponse** :
+```json
+{
+  "id": "uuid",
+  "batch_run_id": "uuid",
+  "release_id": "uuid",
+  "session_id": "uuid | null",
+  "profile_id": "uuid | null",
+  "order": "int",
+  "status": "pending | running | waiting | completed | failed | skipped | cancelled",
+  "error_message": "string | null",
+  "created_at": "datetime",
+  "updated_at": "datetime"
+}
+```
+
+---
+
+#### `GET /api/v1/batches`
+
+**Objectif** : Liste les BatchRuns de l'utilisateur.
+**Auth** : Required
+**Query params** : `?page=1&page_size=20&status=running`
+**Response** `200` : `PaginatedResponse<BatchRunResponse>` (trié par `created_at DESC`)
+
+---
+
+#### `POST /api/v1/batches`
+
+**Objectif** : Crée un nouveau BatchRun avec ses items.
+**Auth** : Required
+**Request body** :
+```json
+{
+  "name": "string",
+  "description": "string | null",
+  "profile_id": "uuid | null",
+  "on_item_failure": "stop | skip | continue",
+  "concurrency": 1,
+  "items": [
+    {
+      "release_id": "uuid",
+      "profile_id": "uuid | null",
+      "order": 1
+    }
+  ]
+}
+```
+**Response** `201` : `BatchRunDetailResponse`
+**Erreurs** :
+- `422` `no_profile` — `profile_id` null et pas de profil par défaut, et aucun item n'a de profil override
+- `422` `duplicate_release` — une même release apparaît deux fois dans les items
+- `404` `release_not_found` — un `release_id` inconnu ou n'appartient pas à l'owner
+
+---
+
+#### `GET /api/v1/batches/{batch_id}`
+
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchRunDetailResponse`
+**Erreurs** : `403`, `404`
+
+---
+
+#### `PATCH /api/v1/batches/{batch_id}`
+
+**Objectif** : Mise à jour des métadonnées (nom, description) avant démarrage.
+**Auth** : Required (owner ou admin)
+**Request body** :
+```json
+{
+  "name": "string",
+  "description": "string | null"
+}
+```
+**Response** `200` : `BatchRunResponse`
+**Erreurs** :
+- `403`, `404`
+- `409` `batch_already_started` — batch non `pending`
+
+---
+
+#### `DELETE /api/v1/batches/{batch_id}`
+
+**Auth** : Required (owner ou admin)
+**Response** `204`
+**Erreurs** :
+- `403`, `404`
+- `409` `batch_active` — batch en cours (`running | paused | cancelling`)
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/start`
+
+**Objectif** : Démarre un batch en état `pending`.
+**Auth** : Required (owner ou admin)
+**Request body** : —
+**Response** `200` : `BatchRunResponse` (status=`running`)
+**Erreurs** :
+- `403`, `404`
+- `409` `not_startable` — batch non `pending`
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/pause`
+
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchRunResponse` (status=`paused`)
+**Erreurs** : `403`, `404`, `409 not_pausable`
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/resume`
+
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchRunResponse` (status=`running`)
+**Erreurs** : `403`, `404`, `409 not_paused`
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/cancel`
+
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchRunResponse` (status=`cancelling`)
+**Erreurs** : `403`, `404`, `409 not_cancellable`
+
+---
+
+#### `GET /api/v1/batches/{batch_id}/items`
+
+**Objectif** : Liste les items d'un batch.
+**Auth** : Required (owner ou admin)
+**Query params** : `?status=pending`
+**Response** `200` : `list[BatchItemResponse]` (trié par `order ASC`)
+**Erreurs** : `403`, `404`
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/items/{item_id}/retry`
+
+**Objectif** : Force le retry d'un item `failed`.
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchItemResponse`
+**Erreurs** : `403`, `404`, `409 not_retryable`
+
+---
+
+#### `POST /api/v1/batches/{batch_id}/items/{item_id}/skip`
+
+**Objectif** : Passe un item en `skipped`. Le batch continue.
+**Auth** : Required (owner ou admin)
+**Response** `200` : `BatchItemResponse`
+**Erreurs** : `403`, `404`, `409 not_skippable` (item `running` ou `completed`)
+
+---
+
+### 17. Relay Studio
+
+> Relay Studio est le cockpit opérationnel cross-releases : transferts rclone, uploads trackers, seeds actifs.
+> FastAPI ne contacte jamais directement les clients torrent — il lit `SeedActivity` mis à jour par les workers.
+
+#### Schemas
+
+**SeedActivityResponse** :
+```json
+{
+  "id": "uuid",
+  "release_id": "uuid",
+  "release_name": "string",
+  "session_id": "uuid | null",
+  "integration_id": "uuid",
+  "integration_name": "string",
+  "torrent_hash": "string",
+  "tracker_url": "string | null",
+  "status": "seeding | stopped | error | unknown",
+  "ratio": "float | null",
+  "uploaded_bytes": "int | null",
+  "downloaded_bytes": "int | null",
+  "num_seeds": "int | null",
+  "num_leechers": "int | null",
+  "error_message": "string | null",
+  "last_seen_at": "datetime",
+  "stale": "bool"
+}
+```
+
+`stale=true` si `NOW() - last_seen_at > 5 minutes` (seuil configurable).
+
+---
+
+#### `GET /api/v1/relay/overview`
+
+**Objectif** : Résumé Relay Studio — compteurs pour le Dashboard et l'Overview Relay.
+**Auth** : Required
+**Response** `200` :
+```json
+{
+  "transfers_active": "int",
+  "transfers_failed": "int",
+  "uploads_active": "int",
+  "uploads_failed": "int",
+  "seeds_active": "int",
+  "seeds_error": "int",
+  "seeds_stale": "int",
+  "decisions_pending": "int"
+}
+```
+
+---
+
+#### `GET /api/v1/relay/transfers`
+
+**Objectif** : Transferts rclone en cours / récents (Executions de type `upload`/`transfer` step).
+**Auth** : Required
+**Query params** :
+- `status` : `running | completed | failed`
+- `page`, `page_size`
+
+**Response** `200` : `PaginatedResponse<ExecutionResponse>` enrichi avec `release_name` et `session_id`
+
+---
+
+#### `GET /api/v1/relay/seeds`
+
+**Objectif** : État de seed de toutes les releases de l'utilisateur.
+**Auth** : Required
+**Query params** :
+- `status` : `seeding | stopped | error | unknown`
+- `integration_id` : UUID (filtre par client torrent)
+- `stale` : `true | false`
+- `page`, `page_size`
+
+**Response** `200` : `PaginatedResponse<SeedActivityResponse>`
+
+---
+
+#### `GET /api/v1/relay/seeds/{seed_activity_id}`
+
+**Auth** : Required (owner ou admin)
+**Response** `200` : `SeedActivityResponse`
+**Erreurs** : `403`, `404`
+
+---
+
+#### `POST /api/v1/relay/seeds/sync`
+
+**Objectif** : Déclenche une resynchronisation manuelle des seeds depuis les clients torrent. Délégué aux workers.
+**Auth** : Required
+**Request body** :
+```json
+{
+  "integration_id": "uuid | null"
+}
+```
+Si `integration_id` null → sync tous les clients actifs de l'utilisateur.
+**Response** `202` :
+```json
+{ "sync_id": "uuid", "status": "pending" }
+```
+
+---
+
+#### `GET /api/v1/relay/sync-status/{sync_id}`
+
+**Objectif** : Résultat d'une sync manuelle.
+**Auth** : Required
+**Response** `200` :
+```json
+{
+  "sync_id": "uuid",
+  "status": "pending | completed | failed",
+  "synced_count": "int | null",
+  "error": "string | null",
+  "completed_at": "datetime | null"
+}
+```
+**Erreurs** : `403`, `404`
+
+---
+
+#### `GET /api/v1/relay/errors`
+
+**Objectif** : Erreurs opérationnelles cross-releases nécessitant attention (seeds en error, transfers failed, uploads failed).
+**Auth** : Required
+**Query params** :
+- `type` : `seed | transfer | upload`
+- `page`, `page_size`
+
+**Response** `200` : `PaginatedResponse` d'items hétérogènes avec `type`, `release_id`, `release_name`, `error_message`, `occurred_at`
+
+---
+
+### 18. Dashboard
+
+#### `GET /api/v1/dashboard`
+
+**Objectif** : Résumé global actionnable pour la page d'accueil. Un seul appel pour tout le Dashboard.
+**Auth** : Required
+**Response** `200` :
+```json
+{
+  "releases_active": "int",
+  "releases_recent": ["ReleaseResponse"],
+  "batches_active": "int",
+  "batches_recent": ["BatchRunResponse"],
+  "relay": {
+    "transfers_active": "int",
+    "seeds_active": "int",
+    "errors": "int"
+  },
+  "decisions_pending": "int",
+  "system_health": {
+    "db": "bool",
+    "redis": "bool",
+    "workers_alive": "bool"
+  },
+  "errors_recent": "int"
+}
+```
+
+**Notes** :
+- `releases_recent` : 5 dernières releases actives ou récemment terminées
+- `batches_recent` : 3 derniers batchs actifs ou récents
+- Données calculées côté serveur — pas d'agrégation côté frontend
+- Cet endpoint est read-only, léger, et peut être mis en cache côté serveur (TTL 10s)

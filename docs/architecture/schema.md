@@ -1,8 +1,7 @@
 # Swirrl — Data Model
 
-> Statut : **v3 — passe finale, prêt pour validation**
+> Statut : **v4 — ajouts Batch + Relay Studio**
 > Règle : ce fichier est la source de vérité du modèle. Toute modification impacte l'API et le frontend.
-> Ne pas coder, ne pas créer d'OpenAPI tant que ce fichier n'est pas validé.
 
 ---
 
@@ -13,18 +12,23 @@ User
  ├── Profile (N, owner)
  ├── Destination (N, owner)
  ├── IntegrationAccount (N, owner)
- └── Release (N, created_by)
-      └── WorkflowSession (N)
-           ├── profile_snapshot (JSON, copie immuable du Profile au lancement)
-           ├── Step (N, ordered)
-           │    └── Decision (N — interaction pending/resolved)
-           ├── Execution (N)
-           │    └── ExecutionLog (N, append-only)
-           ├── Artifact (N)
-           └── WorkflowEvent (N, append-only)
+ ├── Release (N, created_by)
+ │    └── WorkflowSession (N)
+ │         ├── profile_snapshot (JSON, copie immuable du Profile au lancement)
+ │         ├── Step (N, ordered)
+ │         │    └── Decision (N — interaction pending/resolved)
+ │         ├── Execution (N)
+ │         │    └── ExecutionLog (N, append-only)
+ │         ├── Artifact (N)
+ │         └── WorkflowEvent (N, append-only)
+ └── BatchRun (N, created_by)
+      └── BatchItem (N)
+           ├── release_id → Release
+           └── session_id → WorkflowSession (nullable)
 
-EventLog  (global, append-only)
-AuditLog  (global, append-only, lié à User)
+SeedActivity  (par release × tracker, mis à jour par workers)
+EventLog      (global, append-only)
+AuditLog      (global, append-only, lié à User)
 ```
 
 ---
@@ -491,6 +495,143 @@ CREATE INDEX idx_audit_log_entity ON audit_log(entity_type, entity_id);
 
 ---
 
+### BatchRun
+
+Orchestration de N releases traitées ensemble.
+
+| Champ | Type | Contraintes |
+|---|---|---|
+| id | UUID | PK |
+| created_by | UUID | FK User NOT NULL, ON DELETE RESTRICT |
+| name | str | NOT NULL |
+| description | str | nullable |
+| status | enum | voir ci-dessous |
+| profile_id | UUID | FK Profile nullable, ON DELETE SET NULL — profil commun par défaut |
+| on_item_failure | enum | `stop \| skip \| continue` DEFAULT `continue` |
+| concurrency | int | DEFAULT 1 — nombre d'items traités en parallèle |
+| started_at | datetime | nullable |
+| ended_at | datetime | nullable |
+| created_at | datetime | NOT NULL |
+| updated_at | datetime | NOT NULL |
+
+**Statuts BatchRun** :
+```
+pending     → créé, pas encore démarré
+running     → items en cours de traitement
+paused      → mis en pause manuellement
+cancelling  → annulation en cours
+cancelled   → annulé
+completed   → tous les items terminés (success ou skip)
+failed      → arrêté sur item critique (on_item_failure=stop)
+```
+
+**Index** :
+```sql
+CREATE INDEX idx_batch_run_created_by ON batch_run(created_by);
+CREATE INDEX idx_batch_run_status ON batch_run(status);
+CREATE INDEX idx_batch_run_created_at ON batch_run(created_at DESC);
+```
+
+**Notes** :
+- `profile_id` : profil commun appliqué à tous les items sauf override par item
+- `on_item_failure=stop` → arrête le batch dès le premier item en erreur définitive
+- `on_item_failure=skip` → marque l'item `skipped`, puis passe au suivant
+- `on_item_failure=continue` → conserve l'item `failed`, mais continue le batch
+
+---
+
+### BatchItem
+
+Un item dans un BatchRun — pointe vers une Release et sa session associée.
+
+| Champ | Type | Contraintes |
+|---|---|---|
+| id | UUID | PK |
+| batch_run_id | UUID | FK BatchRun NOT NULL, ON DELETE CASCADE |
+| release_id | UUID | FK Release NOT NULL |
+| session_id | UUID | FK WorkflowSession nullable, ON DELETE SET NULL |
+| profile_id | UUID | FK Profile nullable, ON DELETE SET NULL — override profil par item |
+| order | int | NOT NULL — position dans le batch |
+| status | enum | voir ci-dessous |
+| error_message | str | nullable |
+| created_at | datetime | NOT NULL |
+| updated_at | datetime | NOT NULL |
+
+**Contrainte DB** :
+```sql
+UNIQUE (batch_run_id, order)
+UNIQUE (batch_run_id, release_id)  -- une release ne peut apparaître qu'une fois par batch
+```
+
+**Statuts BatchItem** :
+```
+pending    → en attente de lancement
+running    → session active
+waiting    → attend la fin de l'item précédent (si concurrency=1)
+completed  → session terminée avec succès
+failed     → session échouée (définitivement)
+skipped    → sauté manuellement ou sur on_item_failure=skip
+cancelled  → annulé (batch annulé)
+```
+
+**Index** :
+```sql
+CREATE INDEX idx_batch_item_batch_run ON batch_item(batch_run_id);
+CREATE INDEX idx_batch_item_release ON batch_item(release_id);
+CREATE INDEX idx_batch_item_status ON batch_item(batch_run_id, status);
+```
+
+**Notes** :
+- Si `profile_id` non null → override le profil du BatchRun pour cet item uniquement
+- `session_id` null tant que l'item n'a pas démarré
+- La Release est créée avant ou pendant la création du BatchItem
+
+---
+
+### SeedActivity
+
+Cache/snapshot de l'état de seed d'une release sur un tracker, alimenté par les workers. La source de vérité live est le client torrent (qBittorrent/Deluge) ; cette table évite de requêter les clients depuis les endpoints FastAPI.
+
+| Champ | Type | Contraintes |
+|---|---|---|
+| id | UUID | PK |
+| release_id | UUID | FK Release NOT NULL, ON DELETE CASCADE |
+| session_id | UUID | FK WorkflowSession nullable, ON DELETE SET NULL |
+| integration_id | UUID | FK IntegrationAccount NOT NULL, ON DELETE CASCADE |
+| torrent_hash | str | NOT NULL |
+| tracker_url | str | nullable |
+| status | enum | `seeding \| stopped \| error \| unknown` |
+| ratio | float | nullable |
+| uploaded_bytes | int | nullable |
+| downloaded_bytes | int | nullable |
+| num_seeds | int | nullable |
+| num_leechers | int | nullable |
+| error_message | str | nullable |
+| last_seen_at | datetime | NOT NULL — dernière sync worker réussie |
+| created_at | datetime | NOT NULL |
+| updated_at | datetime | NOT NULL |
+
+**Contrainte DB** :
+```sql
+UNIQUE (release_id, integration_id, torrent_hash)
+```
+
+**Index** :
+```sql
+CREATE INDEX idx_seed_activity_release ON seed_activity(release_id);
+CREATE INDEX idx_seed_activity_integration ON seed_activity(integration_id);
+CREATE INDEX idx_seed_activity_status ON seed_activity(status);
+CREATE INDEX idx_seed_activity_last_seen ON seed_activity(last_seen_at DESC);
+```
+
+**Règles worker** :
+- Workers appellent qBittorrent/Deluge API périodiquement et upsert cette table
+- Si client torrent offline : `last_seen_at` reste à la dernière valeur, `status=unknown`
+- FastAPI lit uniquement cette table — jamais d'appels directs aux clients torrent depuis les endpoints
+- L'UI affiche « données à jour il y a Xs » basé sur `last_seen_at`
+
+---
+
 ## Récapitulatif des contraintes ON DELETE
 
 | Table | FK | ON DELETE |
@@ -498,9 +639,9 @@ CREATE INDEX idx_audit_log_entity ON audit_log(entity_type, entity_id);
 | Profile | owner_id → User | CASCADE |
 | Destination | owner_id → User | CASCADE |
 | IntegrationAccount | owner_id → User | CASCADE |
-| Release | created_by → User | RESTRICT (ne pas supprimer un user avec des releases) |
+| Release | created_by → User | RESTRICT |
 | WorkflowSession | release_id → Release | CASCADE |
-| WorkflowSession | profile_id → Profile | **SET NULL** |
+| WorkflowSession | profile_id → Profile | SET NULL |
 | Step | session_id → WorkflowSession | CASCADE |
 | Decision | session_id → WorkflowSession | CASCADE |
 | Execution | session_id → WorkflowSession | CASCADE |
@@ -508,6 +649,14 @@ CREATE INDEX idx_audit_log_entity ON audit_log(entity_type, entity_id);
 | Artifact | session_id → WorkflowSession | CASCADE |
 | WorkflowEvent | session_id → WorkflowSession | CASCADE |
 | AuditLog | user_id → User | SET NULL |
+| BatchRun | created_by → User | RESTRICT |
+| BatchItem | batch_run_id → BatchRun | CASCADE |
+| BatchItem | release_id → Release | RESTRICT (ne pas supprimer une release dans un batch actif) |
+| BatchItem | session_id → WorkflowSession | SET NULL |
+| BatchItem | profile_id → Profile | SET NULL |
+| SeedActivity | release_id → Release | CASCADE |
+| SeedActivity | session_id → WorkflowSession | SET NULL |
+| SeedActivity | integration_id → IntegrationAccount | CASCADE |
 
 ---
 
@@ -520,6 +669,7 @@ CREATE INDEX idx_audit_log_entity ON audit_log(entity_type, entity_id);
 | AuditLog | Indéfiniment (volume faible) |
 | WorkflowEvent | Indéfiniment (volume modéré) |
 | Artifact | Jamais supprimé automatiquement |
+| SeedActivity | Upsert — une ligne par (release, integration, torrent_hash) |
 
 ---
 
@@ -533,15 +683,18 @@ CREATE INDEX idx_audit_log_entity ON audit_log(entity_type, entity_id);
 | Logs d'une release | Non — agrégé | ExecutionLog via Session → Execution |
 | Dernière activité | Non — calculé | MAX(WorkflowEvent.created_at) |
 | Session en attente | Non — dénormalisé | `Decision WHERE status=pending AND required=true` → Session.status=waiting_input |
+| `BatchRun.status` | Oui — calculé | BatchItem.status (agrégation) |
+| Seed ratio / stats | Non — cache worker | SeedActivity (source live = client torrent) |
+| Stale seed data | Non — calculé | `NOW() - SeedActivity.last_seen_at > threshold` |
 
 ---
 
 ## Hors scope initial (évolutions futures documentées)
 
-- `SeedActivity` — stats ratio/upload/download par tracker par release
 - Tags / collections sur les Releases
 - Scheduled releases (lancement différé)
 - Partage de profils entre users (`Profile.is_shared`)
 - Full-text search sur métadonnées (PostgreSQL `pg_trgm` ou SQLite FTS5)
 - `imagehost` dans `IntegrationAccount.type`
 - Webhooks entrants (trigger release depuis système externe)
+- Historique SeedActivity (actuellement upsert — timeseries v2)
