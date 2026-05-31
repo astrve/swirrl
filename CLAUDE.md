@@ -127,7 +127,7 @@ response.set_cookie(
 await executor.submit(release_object)
 
 # ✅ Passer uniquement des IDs — le worker recharge depuis Postgres
-await executor.submit(WorkflowSession(release_id=release.id, session_id=session.id))
+await executor.submit(session_id=session.id)
 ```
 Les Prefect tasks et workers reçoivent des IDs et rechargent l'état depuis Postgres. Jamais de gros objets domaine sérialisés dans la queue ou les flow inputs.
 
