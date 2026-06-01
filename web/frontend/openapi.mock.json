@@ -1,0 +1,291 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Swirrl API (mock dev spec)",
+    "version": "0.1.0",
+    "description": "Temporary mock spec for Phase 3 dev. Source: docs/architecture/openapi-skeleton.md. Replace with FastAPI-generated spec in Phase 6."
+  },
+  "paths": {
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "auth_get_me",
+        "summary": "Get current user",
+        "tags": ["auth"],
+        "responses": {
+          "200": {
+            "description": "Current user",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dashboard": {
+      "get": {
+        "operationId": "dashboard_get",
+        "summary": "Get dashboard summary",
+        "tags": ["dashboard"],
+        "responses": {
+          "200": {
+            "description": "Dashboard summary",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DashboardResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/releases": {
+      "get": {
+        "operationId": "releases_list",
+        "summary": "List releases",
+        "tags": ["releases"],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer", "default": 50 } },
+          { "name": "status", "in": "query", "schema": { "type": "string" } },
+          { "name": "media_type", "in": "query", "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "order_by", "in": "query", "schema": { "type": "string", "default": "created_at" } },
+          { "name": "order", "in": "query", "schema": { "type": "string", "default": "desc" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated releases",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PaginatedReleaseResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/batches": {
+      "get": {
+        "operationId": "batches_list",
+        "summary": "List batches",
+        "tags": ["batches"],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer", "default": 20 } },
+          { "name": "status", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated batches",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PaginatedBatchRunResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/relay/overview": {
+      "get": {
+        "operationId": "relay_overview",
+        "summary": "Get relay overview",
+        "tags": ["relay"],
+        "responses": {
+          "200": {
+            "description": "Relay overview",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RelayOverviewResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decisions": {
+      "get": {
+        "operationId": "decisions_list",
+        "summary": "List decisions",
+        "tags": ["decisions"],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decision list with total",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DecisionListResponse" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error", "message"],
+        "properties": {
+          "error": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      },
+      "UserResponse": {
+        "type": "object",
+        "required": ["id", "username", "is_active", "is_admin", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "username": { "type": "string" },
+          "email": { "type": ["string", "null"] },
+          "is_active": { "type": "boolean" },
+          "is_admin": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "last_login_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ReleaseResponse": {
+        "type": "object",
+        "required": ["id", "created_by", "name", "source_path", "media_type", "status", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "created_by": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "source_path": { "type": "string" },
+          "size_bytes": { "type": ["integer", "null"] },
+          "media_type": { "type": "string", "enum": ["movie", "series", "music", "software", "other"] },
+          "status": { "type": "string", "enum": ["pending", "processing", "seeding", "completed", "failed", "archived"] },
+          "nfo_path": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "BatchRunResponse": {
+        "type": "object",
+        "required": ["id", "created_by", "name", "status", "on_item_failure", "concurrency", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "created_by": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "description": { "type": ["string", "null"] },
+          "status": { "type": "string", "enum": ["pending", "running", "paused", "cancelling", "cancelled", "completed", "failed"] },
+          "profile_id": { "type": ["string", "null"], "format": "uuid" },
+          "on_item_failure": { "type": "string", "enum": ["stop", "skip", "continue"] },
+          "concurrency": { "type": "integer" },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "ended_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PaginatedReleaseResponse": {
+        "type": "object",
+        "required": ["items", "total", "page", "page_size"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ReleaseResponse" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "page_size": { "type": "integer" }
+        }
+      },
+      "PaginatedBatchRunResponse": {
+        "type": "object",
+        "required": ["items", "total", "page", "page_size"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/BatchRunResponse" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "page_size": { "type": "integer" }
+        }
+      },
+      "RelayOverviewResponse": {
+        "type": "object",
+        "required": ["transfers_active", "transfers_failed", "uploads_active", "uploads_failed", "seeds_active", "seeds_error", "seeds_stale", "decisions_pending"],
+        "properties": {
+          "transfers_active": { "type": "integer" },
+          "transfers_failed": { "type": "integer" },
+          "uploads_active": { "type": "integer" },
+          "uploads_failed": { "type": "integer" },
+          "seeds_active": { "type": "integer" },
+          "seeds_error": { "type": "integer" },
+          "seeds_stale": { "type": "integer" },
+          "decisions_pending": { "type": "integer" }
+        }
+      },
+      "DecisionResponse": {
+        "type": "object",
+        "required": ["id", "session_id", "type", "prompt", "status", "required", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "session_id": { "type": "string", "format": "uuid" },
+          "step_id": { "type": ["string", "null"], "format": "uuid" },
+          "type": { "type": "string" },
+          "prompt": { "type": "string" },
+          "options": { "type": ["array", "null"], "items": {} },
+          "context": { "type": "object" },
+          "status": { "type": "string", "enum": ["pending", "resolved", "skipped", "expired"] },
+          "required": { "type": "boolean" },
+          "outcome": { "type": "object" },
+          "resolved_by": { "type": ["string", "null"], "format": "uuid" },
+          "resolved_at": { "type": ["string", "null"], "format": "date-time" },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "DecisionListResponse": {
+        "type": "object",
+        "required": ["items", "total"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/DecisionResponse" } },
+          "total": { "type": "integer" }
+        }
+      },
+      "DashboardRelaySummary": {
+        "type": "object",
+        "required": ["transfers_active", "seeds_active", "errors"],
+        "properties": {
+          "transfers_active": { "type": "integer" },
+          "seeds_active": { "type": "integer" },
+          "errors": { "type": "integer" }
+        }
+      },
+      "DashboardSystemHealth": {
+        "type": "object",
+        "required": ["db", "redis", "workers_alive"],
+        "properties": {
+          "db": { "type": "boolean" },
+          "redis": { "type": "boolean" },
+          "workers_alive": { "type": "boolean" }
+        }
+      },
+      "DashboardResponse": {
+        "type": "object",
+        "required": ["releases_active", "releases_recent", "batches_active", "batches_recent", "relay", "decisions_pending", "system_health", "errors_recent"],
+        "properties": {
+          "releases_active": { "type": "integer" },
+          "releases_recent": { "type": "array", "items": { "$ref": "#/components/schemas/ReleaseResponse" } },
+          "batches_active": { "type": "integer" },
+          "batches_recent": { "type": "array", "items": { "$ref": "#/components/schemas/BatchRunResponse" } },
+          "relay": { "$ref": "#/components/schemas/DashboardRelaySummary" },
+          "decisions_pending": { "type": "integer" },
+          "system_health": { "$ref": "#/components/schemas/DashboardSystemHealth" },
+          "errors_recent": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

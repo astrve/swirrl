@@ -149,17 +149,49 @@ Les Prefect tasks et workers reçoivent des IDs et rechargent l'état depuis Pos
 
 ## Ordre de travail actuel
 
-- [x] Stack décidée et validée
-- [x] Réponses aux questions structurantes
-- [x] Schéma de données complet (`docs/architecture/schema.md`)
-- [x] OpenAPI skeleton (`docs/architecture/openapi-skeleton.md`)
-- [x] Wireframes (`docs/product/wireframes.md`)
-- [ ] Phase 1 : setup web app (squelette frontend + backend)
-- [ ] Phase 2 : design system shell
-- [ ] Phase 3 : API mock + client (MSW)
-- [ ] Phase 4 : dashboard skeleton
-- [ ] Phase 5 : Release Studio skeleton
-- [ ] Phase 6 : intégration backend complète
+* [x] Stack décidée et validée
+* [x] Réponses aux questions structurantes
+* [x] Schéma de données complet (`docs/architecture/schema.md`)
+* [x] OpenAPI skeleton (`docs/architecture/openapi-skeleton.md`)
+* [x] Wireframes (`docs/product/wireframes.md`)
+* [x] Phase 1 : setup web app (squelette frontend + backend)
+* [x] Phase 1.1 : stabilisation checks/outillage
+* [x] Phase 2 : design system shell
+* [x] Phase 3 : API client + MSW mocks + OpenAPI workflow
+* [x] Phase 4 : backend data foundation
+* [x] Phase 4.1 : stabilisation DB
+
+## Dernier état Phase 4.1
+
+Phase 4.1 a ajouté :
+
+* tests Alembic réels,
+* vérification de `uq_profile_default_per_user`,
+* correction de `alembic/env.py` pour respecter l’URL SQLAlchemy de la config,
+* passage des modèles à `DateTime(timezone=True)` avec stratégie UTC-aware.
+
+Checks verts :
+
+* `uv run pytest`
+* `uv run mypy app`
+* `uv run ruff check .`
+* `uv run ruff format --check .`
+
+Point à vérifier avant Phase 5 :
+
+* la migration initiale Alembic doit utiliser `sa.DateTime(timezone=True)` pour les colonnes datetime. Si elle utilise encore `sa.DateTime()`, corriger la migration initiale manuellement avant d’aller plus loin.
+
+## Prochaine étape recommandée
+
+Phase 5 : backend schemas + repositories + safe serialization.
+
+Objectifs Phase 5 :
+
+* créer les Pydantic schemas publics sans fuite de champs internes,
+* créer une base repository/service propre,
+* protéger explicitement `config_encrypted`, `prefect_flow_run_id`, `internal_run_id`,
+* préparer les vrais endpoints sans encore implémenter toute la logique métier,
+* ne pas faire auth complète, workers, Prefect ou frontend lourd dans cette phase.
 
 ## Questions non résolues
 

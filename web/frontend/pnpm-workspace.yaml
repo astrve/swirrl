@@ -1,0 +1,8 @@
+allowBuilds:
+  '@biomejs/biome': true
+  esbuild: true
+  msw: true
+onlyBuiltDependencies:
+  - "@biomejs/biome"
+  - esbuild
+  - msw
